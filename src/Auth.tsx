@@ -1,12 +1,14 @@
-// =====================================================================
-// Auth.tsx - Inicio de sesión, registro y recuperación de contraseña
-// =====================================================================
-import { useEffect, useState, type FormEvent } from 'react';
+﻿import { useEffect, useState, type FormEvent } from 'react';
 import { supabase } from './lib/supabase';
 import { MIN_CLAVE } from './lib/clave';
 import { errorDeEnlace, traducirErrorAuth } from './lib/errores';
 
 type Modo = 'entrar' | 'registro' | 'recuperar';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 const TITULO: Record<Modo, string> = {
   entrar: 'Entra a tu cuenta',
@@ -21,16 +23,53 @@ export default function Auth() {
   const [mensaje, setMensaje] = useState<{ ok: boolean; texto: string } | null>(null);
   const [cargando, setCargando] = useState(false);
 
-  // Si llegaste desde un enlace del correo que ya venció, te lo explicamos.
+  const [eventoInstalar, setEventoInstalar] = useState<BeforeInstallPromptEvent | null>(null);
+  const [yaInstalada, setYaInstalada] = useState(false);
+  const [ayudaIos, setAyudaIos] = useState(false);
+
   useEffect(() => {
     const e = errorDeEnlace(window.location.hash, window.location.search);
     if (e) {
       setMensaje({ ok: false, texto: e });
       window.history.replaceState(null, '', window.location.pathname);
     }
+    if (window.matchMedia('(display-mode: standalone)').matches) setYaInstalada(true);
+
+    const capturarPrompt = (ev: Event) => {
+      ev.preventDefault();
+      setEventoInstalar(ev as BeforeInstallPromptEvent);
+    };
+    const alInstalar = () => {
+      setYaInstalada(true);
+      setEventoInstalar(null);
+    };
+
+    window.addEventListener('beforeinstallprompt', capturarPrompt);
+    window.addEventListener('appinstalled', alInstalar);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', capturarPrompt);
+      window.removeEventListener('appinstalled', alInstalar);
+    };
   }, []);
 
   const cambiarModo = (m: Modo) => { setModo(m); setMensaje(null); };
+
+  async function instalarApp() {
+    if (eventoInstalar) {
+      await eventoInstalar.prompt();
+      const { outcome } = await eventoInstalar.userChoice;
+      if (outcome === 'accepted') setEventoInstalar(null);
+      return;
+    }
+    if (/iPad|iPhone|iPod/.test(navigator.userAgent)) {
+      setAyudaIos((prev) => !prev);
+    } else {
+      setMensaje({
+        ok: true,
+        texto: 'Para instalar: abre el menú del navegador (⋮) y toca "Instalar aplicación" o "Agregar a pantalla principal".',
+      });
+    }
+  }
 
   async function enviar(e: FormEvent) {
     e.preventDefault();
@@ -98,6 +137,24 @@ export default function Auth() {
           <button className="enlace" onClick={() => cambiarModo(modo === 'entrar' ? 'registro' : 'entrar')}>
             {modo === 'entrar' ? '¿No tienes cuenta? Regístrate' : '¿Ya tienes cuenta? Entra'}
           </button>
+        )}
+
+        {!yaInstalada && (
+          <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid #e5e7eb' }}>
+            <button
+              type="button"
+              className="btn ancho-total"
+              style={{ backgroundColor: '#f0fdf4', color: '#15803d', border: '1px solid #86efac', fontWeight: 600 }}
+              onClick={instalarApp}
+            >
+              Descargar e instalar app
+            </button>
+            {ayudaIos && (
+              <p className="nota" style={{ marginTop: '0.5rem', fontSize: '0.85rem' }}>
+                En iPhone/iPad: toca el botón <strong>Compartir</strong> abajo en Safari y selecciona <strong>«Agregar a pantalla de inicio»</strong>.
+              </p>
+            )}
+          </div>
         )}
       </div>
     </div>
